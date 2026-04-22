@@ -1,35 +1,35 @@
-// EPL Predictor — Live Standings API (football-data.org)
-// Fetches current Premier League table with 60-minute localStorage caching.
+// EPL Predictor — Live Standings API (ESPN public API)
+// No API key required. Open CORS. Fetches with 60-minute localStorage caching.
 
-const API_BASE = "https://api.football-data.org/v4";
-const COMPETITION = "PL"; // Premier League
+const ESPN_URL = "https://site.api.espn.com/apis/v2/sports/soccer/eng.1/standings";
 const CACHE_KEY = "epl_standings";
 const CACHE_TIMESTAMP_KEY = "epl_standings_ts";
 const CACHE_TTL_MS = 60 * 60 * 1000; // 60 minutes
 
 // ── Team name normalisation ────────────────────────────────────────────────
-// Maps football-data.org names → short names used in predictions.js
+// Maps ESPN display names → short names used in predictions.js
 const TEAM_NAME_MAP = {
-  "Arsenal FC":                "Arsenal",
-  "Aston Villa FC":            "Aston Villa",
-  "AFC Bournemouth":           "Bournemouth",
-  "Brentford FC":              "Brentford",
-  "Brighton & Hove Albion FC": "Brighton",
-  "Burnley FC":                "Burnley",
-  "Chelsea FC":                "Chelsea",
-  "Crystal Palace FC":         "Crystal Palace",
-  "Everton FC":                "Everton",
-  "Fulham FC":                 "Fulham",
-  "Leeds United FC":           "Leeds",
-  "Liverpool FC":              "Liverpool",
-  "Manchester City FC":        "Man City",
-  "Manchester United FC":      "Man United",
-  "Newcastle United FC":       "Newcastle",
-  "Nottingham Forest FC":      "Nottingham Forest",
-  "Sunderland AFC":            "Sunderland",
-  "Tottenham Hotspur FC":      "Tottenham",
-  "West Ham United FC":        "West Ham",
-  "Wolverhampton Wanderers FC":"Wolves",
+  "Arsenal":                    "Arsenal",
+  "Aston Villa":                "Aston Villa",
+  "Bournemouth":                "Bournemouth",
+  "Brentford":                  "Brentford",
+  "Brighton and Hove Albion":   "Brighton",
+  "Brighton & Hove Albion":     "Brighton",
+  "Burnley":                    "Burnley",
+  "Chelsea":                    "Chelsea",
+  "Crystal Palace":             "Crystal Palace",
+  "Everton":                    "Everton",
+  "Fulham":                     "Fulham",
+  "Leeds United":               "Leeds",
+  "Liverpool":                  "Liverpool",
+  "Manchester City":            "Man City",
+  "Manchester United":          "Man United",
+  "Newcastle United":           "Newcastle",
+  "Nottingham Forest":          "Nottingham Forest",
+  "Sunderland":                 "Sunderland",
+  "Tottenham Hotspur":          "Tottenham",
+  "West Ham United":            "West Ham",
+  "Wolverhampton Wanderers":    "Wolves",
 };
 
 function normaliseTeamName(apiName) {
@@ -37,14 +37,13 @@ function normaliseTeamName(apiName) {
 }
 
 /**
- * Fetch live Premier League standings.
+ * Fetch live Premier League standings from ESPN.
  * Returns a sorted array of team short names (index 0 = 1st place).
  * Uses localStorage cache; only calls API if cache is stale or missing.
  *
- * @param {string} apiKey - football-data.org API key
- * @returns {Promise<{ table: string[], matchday: number, season: string, fromCache: boolean }>}
+ * @returns {Promise<{ table: string[], matchday: number|null, fromCache: boolean }>}
  */
-async function fetchLiveStandings(apiKey) {
+async function fetchLiveStandings(_apiKey) {
   // ── Check cache ────────────────────────────────────────────────────────────
   try {
     const cached = localStorage.getItem(CACHE_KEY);
@@ -53,15 +52,10 @@ async function fetchLiveStandings(apiKey) {
       const data = JSON.parse(cached);
       return { ...data, fromCache: true };
     }
-  } catch (_) {
-    // localStorage unavailable — proceed with fresh fetch
-  }
+  } catch (_) {}
 
-  // ── Fetch fresh data ────────────────────────────────────────────────────────
-  const url = `${API_BASE}/competitions/${COMPETITION}/standings`;
-  const response = await fetch(url, {
-    headers: { "X-Auth-Token": apiKey },
-  });
+  // ── Fetch fresh data ───────────────────────────────────────────────────────
+  const response = await fetch(ESPN_URL);
 
   if (!response.ok) {
     throw new Error(`API error ${response.status}: ${response.statusText}`);
@@ -69,21 +63,22 @@ async function fetchLiveStandings(apiKey) {
 
   const json = await response.json();
 
-  // football-data.org returns standings as an array of standing types.
-  // We want type "TOTAL" (overall table).
-  const totalStanding = json.standings.find((s) => s.type === "TOTAL");
-  if (!totalStanding) throw new Error("Could not find TOTAL standings in API response.");
+  // ESPN returns standings.entries[] sorted by rank
+  const entries = json?.standings?.entries;
+  if (!Array.isArray(entries) || entries.length === 0) {
+    throw new Error("Unexpected response from ESPN API.");
+  }
 
-  // Sort by position (should already be sorted, but be safe)
-  const sortedTable = [...totalStanding.table].sort((a, b) => a.position - b.position);
+  // Sort by rank stat to be safe
+  const sorted = [...entries].sort((a, b) => {
+    const rankA = a.stats?.find(s => s.name === "rank")?.value ?? 99;
+    const rankB = b.stats?.find(s => s.name === "rank")?.value ?? 99;
+    return rankA - rankB;
+  });
 
-  const table = sortedTable.map((row) => normaliseTeamName(row.team.name));
-  const matchday = json.season?.currentMatchday ?? null;
-  const seasonLabel = json.season
-    ? `${json.season.startDate?.slice(0, 4)}/${json.season.endDate?.slice(2, 4)}`
-    : "";
+  const table = sorted.map(entry => normaliseTeamName(entry.team?.displayName || ""));
 
-  const payload = { table, matchday, seasonLabel };
+  const payload = { table, matchday: null };
 
   // ── Write to cache ─────────────────────────────────────────────────────────
   try {
