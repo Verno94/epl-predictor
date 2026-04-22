@@ -63,10 +63,19 @@ async function fetchLiveStandings(_apiKey) {
 
   const json = await response.json();
 
-  // ESPN returns standings.entries[] sorted by rank
-  const entries = json?.standings?.entries;
+  // Log full response so we can inspect the structure in DevTools console
+  console.log("ESPN API raw response:", JSON.stringify(json).slice(0, 2000));
+
+  // ESPN may nest standings under children[] or directly under standings
+  let entries =
+    json?.standings?.entries ||
+    json?.children?.[0]?.standings?.entries ||
+    json?.children?.[0]?.children?.[0]?.standings?.entries ||
+    null;
+
   if (!Array.isArray(entries) || entries.length === 0) {
-    throw new Error("Unexpected response from ESPN API.");
+    console.error("Full ESPN response:", json);
+    throw new Error("Unexpected response from ESPN API — check console for details.");
   }
 
   // Sort by rank stat to be safe
